@@ -1,0 +1,15 @@
+{
+  "benchmark_symbol": "SPY",
+  "paper_initial_cash_usd": 100000.0,
+  "live_trading_allowed": false,
+  "band_mode": "adaptive",
+  "temperature_scaling": false,
+  "intraday_variance_multipliers": [1.5, 1.2],
+  "watchlist": [
+    {"symbol": "AAPL", "name": "Apple Inc.", "sector": "Technology"},
+    {"symbol": "MSFT", "name": "Microsoft Corporation", "sector": "Technology"},
+    {"symbol": "JPM", "name": "JPMorgan Chase & Co.", "sector": "Financials"},
+    {"symbol": "KO", "name": "The Coca-Cola Company", "sector": "Consumer Staples"},
+    {"symbol": "XOM", "name": "Exxon Mobil Corporation", "sector": "Energy"}
+  ]
+}

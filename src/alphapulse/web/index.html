@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AlphaPulse · Market Observatory</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell nav-inner">
+      <a class="brand" href="#" aria-label="AlphaPulse home"><span class="brand-icon" aria-hidden="true">⌁</span>AlphaPulse</a>
+      <nav aria-label="Dashboard navigation"><a href="#paper-desk">Paper Desk</a><a href="#performance">Returns &amp; Calibration</a><a href="#watchlist">Watchlist</a><a href="#timeline">Forecast Trace</a></nav>
+      <span class="mode"><i aria-hidden="true"></i><span id="mode">Paper Trading Only</span></span>
+    </div>
+    <div class="shell market-strip" aria-label="U.S. market clock">
+      <div class="market-summary"><span id="market-phase" class="market-phase">Market clock</span><span id="market-transition" class="muted">Loading session status…</span></div>
+      <span id="market-now" class="market-now mono"></span>
+    </div>
+  </header>
+  <main class="shell">
+    <p id="market-exception" class="market-exception" role="status" hidden></p>
+    <section class="intro">
+      <div><h1>Market Observatory</h1><p>Hourly U.S. market intelligence and forecast calibration</p></div>
+      <div class="run-tools">
+        <div class="selectors">
+          <label for="model">Model</label><select id="model" disabled><option value="rules">Built-in Rules</option></select>
+          <label for="horizon">Horizon</label><select id="horizon"><option value="1h">1 Hour</option><option value="1d">1 Trading Day</option><option value="5d">5 Trading Days</option></select>
+        </div>
+        <button type="button" class="secondary" id="cached-refresh" title="Use stored prices and built-in rules offline" hidden>Cached Only</button>
+        <button type="button" class="primary" id="refresh"><span aria-hidden="true">↻</span> Refresh Now</button>
+      </div>
+    </section>
+    <div class="status" id="status" role="status">Loading the local ledger…</div>
+    <details id="warnings" hidden><summary>View data source warnings</summary><ul id="warning-list"></ul></details>
+    <div class="service-settings">
+      <span class="service-state" id="service-state">Checking local service</span>
+      <div class="startup-settings">
+        <label class="startup-switch"><input id="startup-toggle" type="checkbox" role="switch" disabled> Run at Windows Startup (Background)</label>
+        <span id="startup-status" class="muted" role="status"></span>
+      </div>
+    </div>
+
+    <section class="panel trading-hours" aria-labelledby="trading-hours-title">
+      <div class="panel-top"><h2 id="trading-hours-title">Trading Hours</h2><span id="next-run" class="muted"></span></div>
+      <div class="trading-grid">
+        <div>
+          <ul class="trading-list">
+            <li><span>Regular</span><span class="mono">09:30–16:00 ET</span></li>
+            <li><span>Pre-market</span><span class="mono">04:00–09:30 ET</span></li>
+            <li><span>After-hours</span><span class="mono">16:00–20:00 ET</span></li>
+          </ul>
+          <p class="trading-note muted">U.S. daylight saving time in 2027 runs March 14–November 7.</p>
+        </div>
+        <div>
+          <h3>Today's regular-session bars</h3>
+          <ul id="session-bars" class="session-bars"><li>Loading schedule…</li></ul>
+        </div>
+        <div>
+          <h3>Upcoming holidays and early closes</h3>
+          <ul id="market-upcoming" class="trading-list"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="stats observatory-stats" aria-label="Observation summary">
+      <article><span>Watchlist Symbols</span><strong id="stat-symbols">—</strong><small id="stat-quotes">Waiting for prices</small></article>
+      <article><span>Brier Score</span><strong id="stat-brier">—</strong><small id="stat-brier-ci">Range 0–2 · Lower is better</small></article>
+      <article><span>Graded / Total Forecasts</span><strong id="stat-scored">—</strong><small id="stat-scope">Built-in Rules · 1 Hour</small></article>
+    </section>
+    <section class="stats forecast-stats" aria-label="Forecast evaluation">
+      <article><span>Ranked Probability Score (RPS)</span><strong id="stat-rps">—</strong><small id="stat-rps-ci">Range 0–1 · Lower is better</small></article>
+      <article><span>Brier Skill Score vs Climatology</span><strong id="stat-bss">—</strong><small id="stat-bss-ci">Waiting for matched forecasts</small></article>
+      <article><span>80% Interval Coverage</span><strong id="stat-coverage">—</strong><small id="stat-coverage-n">Waiting for graded intervals</small></article>
+    </section>
+
+    <section class="panel desk-panel" id="paper-desk" aria-labelledby="paper-desk-title">
+      <div class="panel-top desk-top">
+        <div><h2 id="paper-desk-title">Paper Trading Desk</h2><p id="desk-account">Loading the active paper account…</p></div>
+        <button type="button" class="secondary" id="new-paper-account" disabled>New Paper Account</button>
+      </div>
+      <dl class="desk-stats" aria-label="Account summary">
+        <div class="desk-equity"><dt>Total Equity</dt><dd id="stat-equity">—</dd><small id="stat-return"></small></div>
+        <div><dt>Available Cash</dt><dd id="desk-cash">—</dd></div>
+        <div><dt>Invested Market Value</dt><dd id="desk-invested">—</dd></div>
+        <div><dt>Total P&amp;L</dt><dd id="desk-pnl">—</dd><small id="desk-pnl-percent"></small></div>
+        <div><dt id="desk-alpha-label">Benchmark Alpha</dt><dd id="desk-alpha">—</dd></div>
+        <div><dt>Annualized Sharpe</dt><dd id="paper-sharpe">—</dd></div>
+        <div><dt>Max Drawdown</dt><dd id="paper-drawdown">—</dd></div>
+        <div><dt>Win Rate</dt><dd id="paper-hit-rate">—</dd><small id="desk-closed-count"></small></div>
+      </dl>
+      <details class="score-details arena">
+        <summary>Model Arena</summary>
+        <div class="table-scroll" role="region" aria-label="Paper model accounts" tabindex="0">
+          <table class="desk-table arena-table">
+            <thead><tr><th scope="col">Model</th><th scope="col">Total Equity</th><th scope="col">Total P&amp;L</th><th scope="col">Return</th><th scope="col">Benchmark Alpha</th><th scope="col">Fills</th></tr></thead>
+            <tbody id="arena-rows"></tbody>
+          </table>
+        </div>
+      </details>
+      <div class="desk-grid">
+        <section class="desk-section" aria-labelledby="holdings-title">
+          <h3 id="holdings-title">Current Holdings</h3>
+          <div class="table-scroll" role="region" aria-label="Current paper holdings" tabindex="0">
+            <table class="desk-table holdings-table">
+              <thead><tr><th scope="col">Symbol</th><th scope="col">Shares</th><th scope="col">Avg Cost</th><th scope="col">Last Price</th><th scope="col">Market Value</th><th scope="col">Weight</th><th scope="col">Unrealized P&amp;L</th></tr></thead>
+              <tbody id="holding-rows"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="desk-section attribution" aria-labelledby="attribution-title">
+          <h3 id="attribution-title">P&amp;L Attribution</h3>
+          <h4>Top Contributors</h4><ul id="desk-contributors"></ul>
+          <h4>Top Detractors</h4><ul id="desk-detractors"></ul>
+        </section>
+      </div>
+      <section class="desk-section blotter" aria-labelledby="blotter-title">
+        <div class="panel-top"><div><h3 id="blotter-title">Live Trade Blotter</h3><p id="blotter-context"></p></div><span class="muted" id="blotter-slippage"></span></div>
+        <p class="muted table-hint">Scroll horizontally to see all columns.</p>
+        <div class="table-scroll blotter-scroll" role="region" aria-label="Paper trade fills and forecast traces" tabindex="0">
+          <table class="desk-table blotter-table">
+            <thead><tr><th scope="col">Execution (ET)</th><th scope="col">Symbol</th><th scope="col">Action</th><th scope="col">Side</th><th scope="col">Shares</th><th scope="col">Fill Price</th><th scope="col">Gross Amount</th><th scope="col">Slippage Cost</th><th scope="col">Realized P&amp;L</th><th scope="col">Forecast Trace</th></tr></thead>
+            <tbody id="blotter-rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+    <div class="performance" id="performance">
+      <section class="panel equity-panel">
+        <div class="panel-top"><div><h2>Paper Returns</h2><p id="equity-info">Cumulative price returns from the same starting point</p></div>
+          <span class="muted mono" id="chart-date"></span>
+        </div>
+        <div class="legend" id="equity-legend"><span><i class="line-paper"></i>Paper portfolio</span><span><i class="line-basket"></i>Equal-weight buy and hold</span><span><i class="line-benchmark"></i><b id="benchmark">SPY</b> benchmark</span></div>
+        <div class="chart-frame"><canvas id="equity-chart" tabindex="0" aria-label="Price returns for the paper portfolio, equal-weight basket, and benchmark. Use the arrow keys to explore." role="img"></canvas></div>
+        <p class="chart-readout muted" id="equity-readout" aria-live="polite"></p>
+      </section>
+      <section class="panel calibrate-panel">
+        <div class="panel-top"><div><h2>Probability Calibration</h2><p>Forecast probabilities versus observed frequencies</p></div><span class="muted" id="accuracy"></span></div>
+        <div class="legend" aria-label="Calibration chart legend"><span><i class="line-paper"></i>Up</span><span><i class="line-flat"></i>Flat</span><span><i class="line-down"></i>Down</span></div>
+        <div class="chart-frame"><canvas id="calibration-chart" tabindex="0" aria-label="Predicted probability versus observed rate with a perfect calibration diagonal. Use arrow keys to read bin counts." aria-describedby="calibration-readout" role="img"></canvas></div>
+        <p class="chart-readout muted" id="calibration-readout" aria-live="polite"></p>
+        <details class="score-details">
+          <summary>Reliability Bin Counts</summary>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Reliability bin counts">
+            <table class="bin-table">
+              <thead><tr><th scope="col">Class</th><th scope="col">Predicted</th><th scope="col">Observed</th><th scope="col">Count</th></tr></thead>
+              <tbody id="reliability-rows"></tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+    </div>
+
+    <section class="panel comparison-panel" aria-labelledby="comparison-title">
+      <div class="panel-top"><div><h2 id="comparison-title">Model Comparison</h2><p>Skill scores use matched forecasts. Each skill column shows its matched count.</p></div><span class="muted" id="comparison-horizon"></span></div>
+      <p class="muted table-hint">Scroll horizontally to see all columns.</p>
+      <div class="table-scroll" role="region" aria-label="Model comparison scores" tabindex="0">
+        <table class="score-table">
+          <thead><tr><th scope="col">Model</th><th scope="col">Graded</th><th scope="col">Brier</th><th scope="col">RPS</th><th scope="col">Log Loss</th><th scope="col">80% Coverage</th><th scope="col">BSS vs Climatology</th><th scope="col">RPS Skill vs Climatology</th><th scope="col">RPS Skill vs Persistence</th></tr></thead>
+          <tbody id="comparison-rows"></tbody>
+        </table>
+      </div>
+      <details class="score-details">
+        <summary>Selected Model Breakdowns</summary>
+        <div class="table-scroll" role="region" aria-label="Selected model scores by symbol and time of day" tabindex="0">
+          <table class="breakdown-table">
+            <thead><tr><th scope="col">Group</th><th scope="col">Graded</th><th scope="col">Brier</th><th scope="col">RPS</th><th scope="col">Log Loss</th><th scope="col">80% Coverage</th></tr></thead>
+            <tbody id="breakdown-rows"></tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+
+    <section class="panel watch-panel" id="watchlist">
+      <div class="panel-top">
+        <div><h2>Watchlist</h2><p>Select a symbol to explore forecasts and evidence.</p></div>
+        <form id="watch-form"><label class="sr-only" for="ticker">U.S. stock symbol</label><input id="ticker" placeholder="Stock symbol" maxlength="12" required><button type="submit" class="secondary">+ Add</button></form>
+      </div>
+      <p class="muted form-message" id="watch-message" role="status"></p>
+      <p class="muted table-hint">Scroll horizontally to see all columns.</p>
+      <div class="table-scroll" role="region" aria-label="Watchlist prices and forecasts" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">Symbol</th><th scope="col">Last Close</th><th scope="col">Up / Flat / Down</th><th scope="col">Up / Down Change</th><th scope="col">Latest News</th><th scope="col"><span class="sr-only">Remove</span></th></tr></thead>
+          <tbody id="watch-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel timeline-panel" id="timeline">
+      <div class="panel-top"><div><h2>Forecast Trace</h2><p id="timeline-caption">Choose a watchlist symbol and forecast.</p></div><span class="muted">Eastern Time · Hover for local time</span></div>
+      <div class="timeline-layout">
+        <div id="timeline-points" class="timeline-points" aria-label="Forecast timestamps"></div>
+        <div id="evidence" class="evidence"><p class="muted">Waiting for forecasts.</p></div>
+      </div>
+    </section>
+    <footer><span>AlphaPulse <span id="version"></span></span><span>Runs locally · Prices use completed regular-session bars</span></footer>
+  </main>
+  <dialog id="paper-account-dialog" aria-labelledby="paper-account-title">
+    <div class="panel-top"><h2 id="paper-account-title">New Paper Account</h2>
+      <form method="dialog"><button class="secondary" type="submit">Cancel</button></form>
+    </div>
+    <p class="muted">Start a new season for every model with the same initial cash. Previous accounts and forecast grades stay in the ledger.</p>
+    <form id="paper-account-form">
+      <label for="paper-initial-cash">Initial Cash (USD)</label><input id="paper-initial-cash" type="number" min="0.01" step="0.01" required>
+      <button type="submit" class="primary">Start New Account</button>
+    </form>
+    <p id="paper-reset-status" class="muted" role="status"></p>
+  </dialog>
+  <dialog id="trade-trace-dialog" aria-labelledby="trade-trace-title">
+    <div class="panel-top"><h2 id="trade-trace-title">Trade Forecast Trace</h2>
+      <form method="dialog"><button class="secondary" type="submit">Close</button></form>
+    </div>
+    <div class="evidence" id="trade-trace-evidence"></div>
+  </dialog>
+</body>
+</html>
