@@ -12,6 +12,14 @@ AlphaPulse tracks hourly U.S. stock prices, volume, and news for a watchlist and
 
 The demo includes the Python runtime and uses synthetic prices, headlines, and paper trades. It works offline without accounts or API keys. Each launch starts a fresh session.
 
+## Offline demo screenshots
+
+The offline demo uses synthetic market data and a simulated paper account.
+
+![Candlestick chart and a five-share paper order preview](Docs/screenshots/alpha-paper-trading.webp)
+
+![Paper returns and forecast probability calibration](Docs/screenshots/alpha-forecast-calibration.webp)
+
 ## Run from source
 
 Install Python 3.13. Run these commands from the project root in PowerShell. The launcher opens the dashboard at [127.0.0.1:8765](http://127.0.0.1:8765) and reuses a matching running instance.
