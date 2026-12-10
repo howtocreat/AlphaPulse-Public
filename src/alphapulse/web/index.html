@@ -6,12 +6,13 @@
   <title>AlphaPulse · Market Observatory</title>
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/app.js" defer></script>
+  <script src="/assets/trading.js" defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="shell nav-inner">
       <a class="brand" href="#" aria-label="AlphaPulse home"><span class="brand-icon" aria-hidden="true">⌁</span>AlphaPulse</a>
-      <nav aria-label="Dashboard navigation"><a href="#paper-desk">Paper Desk</a><a href="#performance">Returns &amp; Calibration</a><a href="#watchlist">Watchlist</a><a href="#timeline">Forecast Trace</a></nav>
+      <nav aria-label="Dashboard navigation"><a href="#my-desk">My Trading Desk</a><a href="#paper-desk">Paper Desk</a><a href="#performance">Returns &amp; Calibration</a><a href="#watchlist">Watchlist</a><a href="#timeline">Forecast Trace</a></nav>
       <span class="mode"><i aria-hidden="true"></i><span id="mode">Paper Trading Only</span></span>
     </div>
     <div class="shell market-strip" aria-label="U.S. market clock">
@@ -75,6 +76,136 @@
       <article><span>80% Interval Coverage</span><strong id="stat-coverage">—</strong><small id="stat-coverage-n">Waiting for graded intervals</small></article>
     </section>
 
+    <section class="panel manual-desk" id="my-desk" aria-labelledby="my-desk-title">
+      <div class="panel-top desk-top">
+        <div><h2 id="my-desk-title">My Trading Desk</h2><p id="sim-mode">Personal paper account</p></div>
+        <div class="sim-controls"><label for="sim-season">Season</label><select id="sim-season" disabled></select></div>
+      </div>
+      <dl class="desk-stats sim-stats">
+        <div class="desk-equity"><dt>Total Equity</dt><dd id="sim-equity">—</dd><small id="sim-return"></small></div>
+        <div><dt>Settled Cash</dt><dd id="sim-settled">—</dd></div>
+        <div><dt>Unsettled <span class="glossary" tabindex="0" aria-describedby="tip-settlement">T+1 Settlement<span id="tip-settlement" class="term-tip" role="tooltip">Sale proceeds settle one trading day after the trade. Weekends and market holidays do not count.</span></span></dt><dd id="sim-unsettled">—</dd></div>
+        <div><dt>Reserved Cash</dt><dd id="sim-reserved">—</dd></div>
+        <div><dt>Realized P&amp;L</dt><dd id="sim-realized">—</dd></div>
+        <div><dt>Unrealized P&amp;L</dt><dd id="sim-unrealized">—</dd></div>
+        <div><dt>Fees / <span class="glossary" tabindex="0" aria-describedby="tip-slippage">Slippage<span id="tip-slippage" class="term-tip" role="tooltip">The difference between the reference price and the fill price. The simulator applies the season's slippage setting.</span></span></dt><dd id="sim-costs">—</dd></div>
+        <div><dt>Max Drawdown</dt><dd id="sim-dd">—</dd></div>
+      </dl>
+      <div class="sim-grid">
+        <section class="sim-card" aria-labelledby="market-chart-title">
+          <div class="panel-top sim-chart-top">
+            <h3 id="market-chart-title">Market Chart</h3>
+            <div class="sim-controls">
+              <label for="sim-symbol">Symbol</label><select id="sim-symbol" disabled></select>
+              <label for="sim-interval">Interval</label><select id="sim-interval"><option value="1h">1H</option><option value="1d">1D</option></select>
+              <label for="sim-range">Range</label><select id="sim-range"><option value="1m">1 Month</option><option value="3m">3 Months</option><option value="6m">6 Months</option><option value="1y">1 Year</option></select>
+            </div>
+          </div>
+          <div class="sim-controls sim-overlays">
+            <label><input id="sim-ma5" type="checkbox" checked> MA5</label>
+            <label><input id="sim-ma20" type="checkbox" checked> MA20</label>
+            <label><input id="sim-vwap" type="checkbox"> VWAP</label>
+            <label><input id="sim-band" type="checkbox"> AI 80% Range</label>
+            <label><input id="sim-events" type="checkbox" checked> Events</label>
+            <label class="sim-color"><span class="sr-only">Chart colors</span><select id="sim-palette"><option value="us">US · Green up / red down</option><option value="asia">Asia · Red up / green down</option></select></label>
+          </div>
+          <canvas id="market-chart" tabindex="0" role="img" aria-label="Candlestick and volume chart. Use arrow keys to inspect candles or the chart controls to zoom." aria-describedby="sim-candle-readout"></canvas>
+          <p class="sim-readout mono" id="sim-candle-readout">Waiting for candles…</p>
+          <div class="sim-controls sim-zoom">
+            <button type="button" class="secondary" id="sim-zoom-in" aria-label="Zoom in">+</button>
+            <button type="button" class="secondary" id="sim-zoom-out" aria-label="Zoom out">−</button>
+            <label for="sim-pan">Scroll time</label><input id="sim-pan" type="range" min="0" max="0" value="0" disabled>
+            <button type="button" class="secondary" id="sim-latest">Latest</button>
+          </div>
+          <p id="sim-chart-note" class="muted sim-help"></p>
+          <section class="risk-card" aria-labelledby="next-day-risk-title">
+            <h3 id="next-day-risk-title">Next-Day Risk Card</h3>
+            <span class="glossary risk-glossary" tabindex="0" aria-describedby="tip-range">80% Move Range<span id="tip-range" class="term-tip" role="tooltip">The range between the forecast's 10th and 90th percentiles. Actual moves can fall outside it.</span></span>
+            <div id="next-day-risk" aria-live="polite"><p class="muted">Waiting for a symbol…</p></div>
+          </section>
+        </section>
+        <section class="sim-card" aria-labelledby="order-ticket-title">
+          <h3 id="order-ticket-title">Order Ticket</h3>
+          <p id="sim-clock" class="sim-session">Checking the regular session…</p>
+          <p id="sim-next-open" class="sim-help muted"></p>
+          <div class="sim-quote"><strong id="sim-quote">—</strong><small id="sim-quote-time" class="muted">Waiting for a quote</small></div>
+          <form id="sim-order" class="sim-ticket">
+            <div class="sim-form-row">
+              <label>Side<select id="sim-side"><option value="BUY">Buy</option><option value="SELL">Sell</option></select></label>
+              <label>Order type<select id="sim-kind"><option value="MARKET">Market</option><option value="MOO">Market on Open</option><option value="LIMIT">Limit</option></select></label>
+            </div>
+            <div class="sim-form-row" id="sim-limit-fields" hidden>
+              <label>Limit price (USD)<input id="sim-limit" type="number" min="0.0001" max="1000000" step="0.0001" inputmode="decimal"></label>
+              <label>Duration<select id="sim-tif"><option value="DAY">Day</option><option value="GTC">Good till canceled</option></select></label>
+            </div>
+            <div class="sim-form-row">
+              <label>Size by<select id="sim-unit"><option value="shares">Shares</option><option value="usd">USD amount</option></select></label>
+              <label>Order size<input id="sim-size" type="number" min="0.00000001" max="100000000" step="0.00000001" inputmode="decimal" required placeholder="0"></label>
+            </div>
+            <div class="sim-controls sim-quick">
+              <button class="secondary" type="button" data-sim-fraction="0.25">25%</button>
+              <button class="secondary" type="button" data-sim-fraction="0.5">50%</button>
+              <button class="secondary" type="button" data-sim-fraction="1">Max</button>
+              <small class="muted" id="sim-buying-power"></small>
+            </div>
+            <div class="sim-preview">
+              <h4>Order Preview</h4>
+              <dl id="sim-preview-values"></dl>
+              <p id="sim-preview-message" class="sim-help muted" aria-live="polite">Enter a size to see the estimated cost.</p>
+            </div>
+            <button class="primary" id="sim-submit" type="submit" disabled>Place Paper Order</button>
+          </form>
+          <p id="sim-order-status" class="sim-help" role="status"></p>
+          <p class="order-glossary muted">
+            <span class="glossary" tabindex="0" aria-describedby="tip-moo">Market on Open<span id="tip-moo" class="term-tip" role="tooltip">Targets the next regular-session opening price. The simulator waits for the first completed hourly candle to confirm the open.</span></span>
+            <span class="glossary" tabindex="0" aria-describedby="tip-limit">Limit Order<span id="tip-limit" class="term-tip" role="tooltip">A buy fills at your limit or below. A sell fills at your limit or above. The order can remain unfilled.</span></span>
+            <span class="glossary" tabindex="0" aria-describedby="tip-gfv">Good Faith Violation<span id="tip-gfv" class="term-tip" role="tooltip">Selling shares bought with unsettled proceeds before those proceeds settle. The simulator locks those shares until settlement.</span></span>
+          </p>
+        </section>
+      </div>
+      <div class="sim-records">
+        <details class="score-details" open>
+          <summary>Open Orders <span id="sim-open-count"></span></summary>
+          <div class="table-scroll" role="region" aria-label="Open personal paper orders" tabindex="0">
+            <table class="desk-table sim-table"><thead><tr><th>Order</th><th>Size</th><th>Eligible from</th><th>Hold</th><th>Action</th></tr></thead><tbody id="sim-open-rows"></tbody></table>
+          </div>
+        </details>
+        <details class="score-details" open>
+          <summary>Positions &amp; T+1 Cash</summary>
+          <p class="sim-help muted">Selling creates unsettled cash. If you spend it on a buy, you can sell the affected shares once the earlier sale settles.</p>
+          <div class="table-scroll" role="region" aria-label="Personal paper positions" tabindex="0">
+            <table class="desk-table sim-table"><thead><tr><th>Symbol</th><th>Shares</th><th>Avg Cost</th><th>Last Mark</th><th>Value</th><th>Unrealized P&amp;L</th><th>Realized P&amp;L</th><th>Fees / Slippage</th><th>Available / T+1</th></tr></thead><tbody id="sim-position-rows"></tbody></table>
+          </div>
+          <ul id="sim-settlement-rows" class="sim-settlements"></ul>
+        </details>
+        <details class="score-details">
+          <summary>Order History</summary>
+          <div class="table-scroll" role="region" aria-label="Personal paper order history" tabindex="0">
+            <table class="desk-table sim-table"><thead><tr><th>Placed (ET)</th><th>Order</th><th>Size</th><th>Limit</th><th>Status</th><th>Details</th></tr></thead><tbody id="sim-history-rows"></tbody></table>
+          </div>
+        </details>
+        <details class="score-details">
+          <summary>Fill Blotter</summary>
+          <div class="table-scroll" role="region" aria-label="Personal paper fills" tabindex="0">
+            <table class="desk-table sim-table"><thead><tr><th>Fill (ET)</th><th>Trade</th><th>Shares</th><th>Price</th><th>Gross</th><th>Slippage</th><th>Commission</th><th>TAF</th><th>SEC</th><th>Cash</th><th>Realized P&amp;L</th><th>T+1</th></tr></thead><tbody id="sim-fill-rows"></tbody></table>
+          </div>
+        </details>
+        <details class="score-details">
+          <summary>Start a New Personal Season</summary>
+          <form id="sim-reset" class="sim-reset">
+            <label>Starting cash (USD)<input id="sim-capital" type="number" min="0.01" max="100000000" step="0.01" value="10000" required></label>
+            <label>Commission<select id="sim-fee-plan"><option value="us_zero_commission">US Zero Commission</option><option value="ibkr_tiered_style">IBKR-style per share</option></select></label>
+            <label>Slippage (bps)<input id="sim-slip" type="number" min="0" max="100" step="0.0001" value="5" required></label>
+            <label>SEC fee per $1 million sold<input id="sim-sec" type="number" min="0" max="1000" step="0.0001" value="20.60" required></label>
+            <button type="submit" class="secondary" id="sim-reset-submit" disabled>Archive &amp; Start</button>
+          </form>
+          <p id="sim-terms" class="sim-help muted"></p>
+          <p class="sim-help muted">Starting a season closes open orders and saves the old account for review.</p>
+          <p id="sim-reset-status" class="sim-help" role="status"></p>
+        </details>
+      </div>
+    </section>
+
     <section class="panel desk-panel" id="paper-desk" aria-labelledby="paper-desk-title">
       <div class="panel-top desk-top">
         <div><h2 id="paper-desk-title">Paper Trading Desk</h2><p id="desk-account">Loading the active paper account…</p></div>
@@ -94,10 +225,11 @@
         <summary>Model Arena</summary>
         <div class="table-scroll" role="region" aria-label="Paper model accounts" tabindex="0">
           <table class="desk-table arena-table">
-            <thead><tr><th scope="col">Model</th><th scope="col">Total Equity</th><th scope="col">Total P&amp;L</th><th scope="col">Return</th><th scope="col">Benchmark Alpha</th><th scope="col">Fills</th></tr></thead>
+            <thead><tr><th scope="col">Model</th><th scope="col">Total Equity</th><th scope="col">Total P&amp;L</th><th scope="col">Return</th><th scope="col">Benchmark Alpha</th><th scope="col">Fills</th><th scope="col">Fees Paid</th><th scope="col">Max Drawdown</th></tr></thead>
             <tbody id="arena-rows"></tbody>
           </table>
         </div>
+        <p class="sim-help muted">The manual season can start on a different date and with different cash from model accounts.</p>
       </details>
       <div class="desk-grid">
         <section class="desk-section" aria-labelledby="holdings-title">
@@ -137,6 +269,7 @@
       </section>
       <section class="panel calibrate-panel">
         <div class="panel-top"><div><h2>Probability Calibration</h2><p>Forecast probabilities versus observed frequencies</p></div><span class="muted" id="accuracy"></span></div>
+        <p class="calibration-glossary muted"><span class="glossary" tabindex="0" aria-describedby="tip-brier">Brier Score<span id="tip-brier" class="term-tip" role="tooltip">Measures how far forecast probabilities were from what happened. Lower scores are better.</span></span></p>
         <div class="legend" aria-label="Calibration chart legend"><span><i class="line-paper"></i>Up</span><span><i class="line-flat"></i>Flat</span><span><i class="line-down"></i>Down</span></div>
         <div class="chart-frame"><canvas id="calibration-chart" tabindex="0" aria-label="Predicted probability versus observed rate with a perfect calibration diagonal. Use arrow keys to read bin counts." aria-describedby="calibration-readout" role="img"></canvas></div>
         <p class="chart-readout muted" id="calibration-readout" aria-live="polite"></p>
@@ -189,6 +322,9 @@
 
     <section class="panel timeline-panel" id="timeline">
       <div class="panel-top"><div><h2>Forecast Trace</h2><p id="timeline-caption">Choose a watchlist symbol and forecast.</p></div><span class="muted">Eastern Time · Hover for local time</span></div>
+      <div class="trace-filter"><label for="timeline-filter">Results</label>
+        <select id="timeline-filter"><option value="all">All</option><option value="settled">Settled</option><option value="outside">Outside 80% Range</option></select>
+      </div>
       <div class="timeline-layout">
         <div id="timeline-points" class="timeline-points" aria-label="Forecast timestamps"></div>
         <div id="evidence" class="evidence"><p class="muted">Waiting for forecasts.</p></div>

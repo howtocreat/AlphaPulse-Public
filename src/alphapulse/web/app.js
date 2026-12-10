@@ -9,12 +9,15 @@ const bucketLabels = {open_hour: "Open Hour", midday: "Midday", last_bar: "Last 
 const usd = new Intl.NumberFormat("en-US", {style: "currency", currency: "USD"});
 const whole = new Intl.NumberFormat("en-US");
 const percent = new Intl.NumberFormat("en-US", {style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1});
+const signedPercent = new Intl.NumberFormat("en-US", {style: "percent", signDisplay: "exceptZero",
+  minimumFractionDigits: 2, maximumFractionDigits: 2});
 const shares = new Intl.NumberFormat("en-US", {maximumFractionDigits: 8});
 const clockStyle = {hour: "2-digit", minute: "2-digit", hourCycle: "h23"};
 const dateStyle = {month: "short", day: "numeric", year: "numeric"};
 const etZone = "America/New_York";
 const etTime = new Intl.DateTimeFormat("en-US", {...clockStyle, timeZone: etZone});
 const etDateTime = new Intl.DateTimeFormat("en-US", {...dateStyle, ...clockStyle, timeZone: etZone});
+const etDateTimeSeconds = new Intl.DateTimeFormat("en-US", {...dateStyle, ...clockStyle, second: "2-digit", timeZone: etZone});
 const axisDateTime = new Intl.DateTimeFormat("en-US", {month: "short", day: "numeric", ...clockStyle, timeZone: etZone});
 const localTime = new Intl.DateTimeFormat("en-US", clockStyle);
 const localDateTime = new Intl.DateTimeFormat("en-US", {...dateStyle, ...clockStyle});
@@ -36,8 +39,10 @@ function element(tag, name, text) {
 
 function time(value) { return value ? etDateTime.format(new Date(value)) + " ET" : "—"; }
 function localTooltip(value) { return localDateTime.format(new Date(value)) + " " + localZoneLabel; }
-function timestamp(value, cls = "") {
-  const node = element("time", cls, time(value));
+function timestamp(value, cls = "", seconds = false) {
+  const date = new Date(value ?? "");
+  if (!value || !Number.isFinite(date.getTime())) return element("span", cls, "—");
+  const node = element("time", cls, seconds ? etDateTimeSeconds.format(date) + " ET" : time(value));
   node.dateTime = value;
   node.title = localTooltip(value);
   return node;
@@ -264,9 +269,12 @@ function renderWatch() {
 
 function renderTimeline() {
   $("timeline-caption").textContent = active ? `${active} · ${modelName(model)} · ${horizonLabels[horizon]}` : "Choose a watchlist symbol and forecast.";
-  const selected = timeline.find((item) => item.forecast_at_utc === selectedAt) || timeline.at(-1);
+  const filter = $("timeline-filter").value;
+  const visible = timeline.filter((item) => filter === "all" ||
+    (filter === "settled" ? item.realized_outcome != null : item.inside_range_80 === false));
+  const selected = visible.find((item) => item.forecast_at_utc === selectedAt) || visible.at(-1);
   selectedAt = selected?.forecast_at_utc || "";
-  $("timeline-points").replaceChildren(...timeline.slice().reverse().map((item) => {
+  $("timeline-points").replaceChildren(...visible.slice().reverse().map((item) => {
     const button = element("button", "tick");
     button.type = "button";
     button.setAttribute("aria-pressed", String(item === selected));
@@ -279,7 +287,9 @@ function renderTimeline() {
     return button;
   }));
   if (!selected) {
-    $("evidence").replaceChildren(element("p", "muted", "No forecasts for this symbol. Forecasts require a completed regular-session price bar."));
+    const message = filter === "all" ? "No forecasts for this symbol. Forecasts require a completed regular-session price bar." :
+      filter === "settled" ? "No settled forecasts in this view." : "No settled forecasts outside the 80% range in this view.";
+    $("evidence").replaceChildren(element("p", "muted", message));
     return;
   }
   renderForecast($("evidence"), selected, timeline[timeline.indexOf(selected) - 1]);
@@ -297,6 +307,16 @@ function renderForecast(container, selected, previous) {
     `${Math.round(detail.interval_coverage * 100)}% ${baseline ? "reference" : "prediction"} interval`;
   const range = element("p", "muted", `${interval} ${detail.return_low_pct.toFixed(2)}% to ${detail.return_high_pct.toFixed(2)}% · Flat band ±${detail.flat_band_pct.toFixed(2)}% · Due `);
   range.append(timestamp(detail.due_at_utc), " · ", result);
+  const settlement = [];
+  if (selected.settled_return_pct != null) {
+    const observed = element("p", "", `Actual return ${signedPercent.format(selected.settled_return_pct / 100)}`);
+    if (selected.inside_range_80 != null) {
+      const inside = selected.inside_range_80;
+      observed.append(" ", element("span", `result-badge ${inside ? "up" : "down"}`,
+        inside ? "Inside 80% range" : "Outside 80% range"));
+    }
+    settlement.push(observed);
+  }
   const roles = element("div", "roles");
   for (const role of selected.opinions) {
     const block = element("div", "role");
@@ -318,8 +338,29 @@ function renderForecast(container, selected, previous) {
     if (!item) continue;
     const li = element("li");
     li.value = index + 1;
-    const citation = element("span", "muted", " · " + item.source + " · Captured ");
-    citation.append(timestamp(item.captured_at_utc));
+    const citation = element("span", "muted", " · " + item.source);
+    if (item.freshness_tag) {
+      citation.append(" · Published ");
+      if (!item.published_at_utc || item.published_precision === "observed") {
+        citation.append("—");
+      } else if (item.published_precision === "date") {
+        citation.append(new Intl.DateTimeFormat("en-US", {...dateStyle, timeZone: etZone})
+          .format(new Date(item.published_at_utc)) + " ET (filing date only)");
+      } else {
+        citation.append(timestamp(item.published_at_utc, "", true));
+      }
+    }
+    citation.append(" · Captured ");
+    citation.append(timestamp(item.captured_at_utc, "", Boolean(item.freshness_tag)));
+    if (item.freshness_tag) {
+      const lag = item.ingest_delay_minutes;
+      if (lag != null) citation.append(` (${fixed(lag, 1)} min delay)`);
+      const move = item.move_since_publish_pct;
+      const quality = {fresh_pre_move: "Limited price move", partially_priced_in: "Price already moved",
+        post_cutoff_next_cycle: "After reference close"}[item.freshness_tag];
+      citation.append(` · Move since publish ${move == null ? "—" : (move >= 0 ? "+" : "") + move.toFixed(2) + "%"}`);
+      if (quality) citation.append(` · ${quality}`);
+    }
     li.append(sourceLink(item, ""), citation);
     if (previous && !priorKeys.has(evidenceKey(item))) li.append(element("span", "up", " · New citation"));
     links.append(li);
@@ -331,7 +372,7 @@ function renderForecast(container, selected, previous) {
     note.append(timestamp(detail.temperature_fitted_at_utc));
     fit.push(note);
   }
-  container.replaceChildren(heading, probabilities, ...change, range, ...fit, explanation, links);
+  container.replaceChildren(heading, probabilities, ...change, range, ...settlement, ...fit, explanation, links);
 }
 
 function prepare(canvas) {
@@ -571,9 +612,11 @@ function renderDesk(equity) {
     name.append(select);
     row.append(name, element("td", "", monetary(account.equity)), element("td", pnlColor(account.pnl), monetary(account.pnl)),
       element("td", pnlColor(account.return_pct), pct(account.return_pct)), element("td", pnlColor(account.alpha), delta(account.alpha)),
-      element("td", "", whole.format(account.performance.trades)));
+      element("td", "", whole.format(account.performance.trades)), element("td", "", "—"),
+      element("td", "", pct(account.performance.max_drawdown)));
     return row;
-  }), 6, "Waiting for model accounts");
+  }), 8, "Waiting for model accounts");
+  window.dispatchEvent(new Event("alphapulse:arena"));
 
   tableRows("holding-rows", equity.holdings.map((holding) => {
     const row = element("tr");
@@ -674,6 +717,9 @@ async function load() {
     renderStatus(overview.refresh);
     renderWatch();
     renderScore();
+    window.dispatchEvent(new CustomEvent("alphapulse:trading-context", {detail: {
+      symbols: [...overview.symbols.map((row) => row.symbol), overview.benchmark], model, horizon
+    }}));
     const records = active ? await api(`/api/timeline/${encodeURIComponent(active)}?${query}`) : [];
     if (request !== epoch) return;
     timeline = records;
@@ -743,6 +789,7 @@ $("model").addEventListener("change", (event) => {
 $("horizon").addEventListener("change", (event) => {
   horizon = event.target.value; selectedAt = ""; calibrationFocus = null; load();
 });
+$("timeline-filter").addEventListener("change", renderTimeline);
 async function requestRefresh(mode) {
   $("refresh").disabled = true;
   $("cached-refresh").disabled = true;

@@ -72,7 +72,7 @@ def serve_local(app, port: int, *, browser: bool, sample: bool, reuse: bool, bac
                         return 0
                     sleep(0.2)
             if unavailable:
-                announce(f"[AlphaPulse] Port {port} is unavailable. Restart with a free --port (for example, --port 8766).", True)
+                announce(f"[AlphaPulse] Port {port} is unavailable. Try Launch-AlphaPulse.cmd --serve --port 8766 --open-browser.", True)
             else:
                 announce(f"[AlphaPulse] Cannot listen on {url}: {error.strerror}", True)
             return 1

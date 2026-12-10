@@ -1,0 +1,31 @@
+[
+  {
+    "evidence_id": "hearing",
+    "category": "news",
+    "title": "Nvidia chief testifies at a Senate hearing on export controls",
+    "source": "Senate Banking Committee",
+    "url": "https://www.banking.senate.gov/hearings/protecting-americas-ai-advantage-oversight-of-us-export-controls",
+    "published_at_utc": "2026-12-03T15:00:00Z",
+    "captured_at_utc": "2026-12-03T19:10:00Z"
+  },
+  {
+    "evidence_id": "media-delay",
+    "category": "news",
+    "title": "Report says Nvidia may delay its quarterly filing",
+    "source": "Reuters",
+    "url": "https://www.marketscreener.com/news/nasdaq-set-for-lower-open-as-nvidia-falls-on-report-of-delayed-quarterly-filing-ce7851d2dd8dff20",
+    "published_at_utc": "2026-12-04T14:00:00Z",
+    "captured_at_utc": "2026-12-04T15:35:00Z"
+  },
+  {
+    "evidence_id": "0001045810-26-000095",
+    "category": "sec_filing",
+    "title": "NVDA Form NT 10-Q",
+    "description": "Notification of late filing",
+    "form_type": "NT 10-Q",
+    "source": "SEC EDGAR",
+    "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000095/0001045810-26-000095-index.htm",
+    "published_at_utc": "2026-12-04T21:45:13Z",
+    "captured_at_utc": "2026-12-04T21:45:13Z"
+  }
+]

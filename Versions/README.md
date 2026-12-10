@@ -1,5 +1,7 @@
 # AlphaPulse version archive
 
+- **[1.9.1](1.9.1/README.md)** (2026-12-10) · Personal paper trading, replay research tools, and a refreshed offline Windows demo.
+
 - **[1.4.1](1.4.1/README.md)** (2026-12-03) · Public source and portable Windows offline demo.
 
 - **[1.4.0](1.4.0/README.md)** (2026-12-02) · Price recovery, Windows sign-in startup, and the interactive paper trading desk.

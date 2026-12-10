@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from math import log, sqrt
 from pathlib import Path
 import sqlite3
@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from alphapulse.collectors import CollectionResult
 from alphapulse.evaluation import (
-    TIME_BUCKETS, EvaluatedForecast, bootstrap_mean_ci, brier_score, forecast_time_bucket, interval_metrics, log_loss,
+    TIME_BUCKETS, EvaluatedForecast, bootstrap_mean_ci, brier_score, day_block_bootstrap_skill_ci,
+    forecast_time_bucket, interval_80_metrics, interval_metrics, log_loss,
     paper_performance, probability_diagnostics, ranked_probability_score, sample_status, skill_scores,
 )
 from alphapulse.market_time import MarketCalendar, UTC, utc_text
@@ -81,6 +82,24 @@ class ScoreMathTests(unittest.TestCase):
         self.assertAlmostEqual(report["mean_pinball_high"], 1.4 / 3)
         self.assertEqual(sample_status(29), "insufficient_sample")
         self.assertEqual(sample_status(30), "ok")
+
+    def test_moving_block_skill_preserves_pairs_and_skips_zero_baseline_draws(self) -> None:
+        first, second = date(2026, 12, 8), date(2026, 12, 9)
+        pairs = [(first, 0.0, 0.0), (second, 1.0, 2.0), (second, 2.0, 4.0)]
+        # Each nonzero-baseline draw has exactly the same 2:1 loss ratio.
+        self.assertEqual(day_block_bootstrap_skill_ci(pairs), (0.5, 0.5))
+        self.assertEqual(day_block_bootstrap_skill_ci(reversed(pairs)), (0.5, 0.5))
+        self.assertIsNone(day_block_bootstrap_skill_ci([(first, 1, 0), (second, 2, 0)]))
+        self.assertIsNone(day_block_bootstrap_skill_ci(pairs[:1]))
+        # With seed 1 and a one-day block, the first draw selects the first day twice.
+        self.assertIsNone(day_block_bootstrap_skill_ci(pairs, block_days=1, seed=1, resamples=1))
+
+    def test_research_interval_metrics_add_width_hits_and_mean_pinball(self) -> None:
+        report = interval_80_metrics([(-1, -1, 1), (2, -1, 1), (-2, -1, 1)])
+        self.assertEqual((report["samples"], report["hits"], report["mean_width_pct"]), (3, 1, 2))
+        self.assertAlmostEqual(report["coverage_80"], 1 / 3)
+        self.assertAlmostEqual(report["mean_pinball_total"], (0.4 + 1.4 / 3) / 2)
+        self.assertIsNone(interval_80_metrics([])["mean_pinball_total"])
 
     def test_time_buckets_use_early_close_and_final_partial_bar(self) -> None:
         calendar = MarketCalendar()

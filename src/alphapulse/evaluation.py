@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from math import log, sqrt
 from random import Random
 from statistics import fmean, quantiles, stdev
 
+from .market_time import NEW_YORK
 from .models import OutcomeBucket, ProbabilityVector
 
 
@@ -69,6 +70,18 @@ def interval_metrics(samples: Sequence[EvaluatedForecast]) -> dict:
     }
 
 
+def interval_80_metrics(intervals: Sequence[tuple[float, float, float]]) -> dict:
+    """Summarize (observed, lower, upper) percentage returns across paired contracts."""
+    samples = len(intervals)
+    hits = sum(low <= actual <= high for actual, low, high in intervals)
+    low = fmean(pinball_loss(lower, actual, 0.1) for actual, lower, _ in intervals) if samples else None
+    high = fmean(pinball_loss(upper, actual, 0.9) for actual, _, upper in intervals) if samples else None
+    return {"samples": samples, "hits": hits, "coverage_80": hits / samples if samples else None,
+            "mean_width_pct": fmean(upper - lower for _, lower, upper in intervals) if samples else None,
+            "mean_pinball_low": low, "mean_pinball_high": high,
+            "mean_pinball_total": (low + high) / 2 if samples else None}
+
+
 def sample_status(count: int) -> str:
     return "insufficient_sample" if count < MIN_GROUP_SAMPLES else "ok"
 
@@ -90,6 +103,60 @@ def _percentile_ci(estimates: Sequence[float]) -> tuple[float, float] | None:
 
 def bootstrap_mean_ci(values: Sequence[float]) -> tuple[float, float] | None:
     return _percentile_ci([mean for (mean,) in _bootstrap_means([values])]) if values else None
+
+
+def paired_day_errors(pairs: Iterable[tuple[date | datetime, float, float]]) -> dict[date, float]:
+    """Average model-minus-baseline paired losses within each Eastern due trading day."""
+    grouped = defaultdict(list)
+    for due_day, model_loss, baseline_loss in pairs:
+        if isinstance(due_day, datetime):
+            if due_day.utcoffset() is None:
+                raise ValueError("An aware due timestamp is required.")
+            due_day = due_day.astimezone(NEW_YORK).date()
+        grouped[due_day].append(model_loss - baseline_loss)
+    return {day: fmean(grouped[day]) for day in sorted(grouped)}
+
+
+def day_block_bootstrap_ci(day_errors: Mapping[date, float], *, block_days: int = 5,
+                           resamples: int = 1000, seed: int = 160) -> tuple[float, float] | None:
+    """Resample moving blocks of consecutive ordered trading-day means with replacement."""
+    days = sorted(day_errors)
+    return _percentile_ci([fmean(day_errors[days[index]] for index in draw)
+                           for draw in _day_block_draws(len(days), block_days, resamples, seed)])
+
+
+def _day_block_draws(count: int, block_days: int, resamples: int, seed: int):
+    if block_days < 1 or resamples < 1:
+        raise ValueError("Block length and resample count must be positive.")
+    if count < 2:
+        return
+    length = min(block_days, count - 1)
+    rng = Random(seed)
+    for _ in range(resamples):
+        sample = []
+        while len(sample) < count:
+            start = rng.randrange(count - length + 1)
+            sample.extend(range(start, start + length))
+        yield sample[:count]
+
+
+def day_block_bootstrap_skill_ci(pairs: Iterable[tuple[date | datetime, float, float]], *, block_days: int = 5,
+                                 resamples: int = 1000, seed: int = 160) -> tuple[float, float] | None:
+    """Resample paired day means and form skill after aggregating each draw."""
+    grouped = defaultdict(list)
+    for due_day, model_loss, baseline_loss in pairs:
+        if isinstance(due_day, datetime):
+            if due_day.utcoffset() is None:
+                raise ValueError("An aware due timestamp is required.")
+            due_day = due_day.astimezone(NEW_YORK).date()
+        grouped[due_day].append((model_loss, baseline_loss))
+    losses = [tuple(map(fmean, zip(*grouped[day]))) for day in sorted(grouped)]
+    estimates = []
+    for draw in _day_block_draws(len(losses), block_days, resamples, seed):
+        baseline = fmean(losses[index][1] for index in draw)
+        if baseline != 0:
+            estimates.append(1 - fmean(losses[index][0] for index in draw) / baseline)
+    return _percentile_ci(estimates)
 
 
 def _relative_skill(model_mean: float, baseline_mean: float) -> float | None:

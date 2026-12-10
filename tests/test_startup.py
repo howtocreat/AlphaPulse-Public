@@ -3,8 +3,9 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -15,9 +16,12 @@ from alphapulse.startup import RUN_KEY, RUN_VALUE, StartupConflict, WindowsStart
 
 class StartupTests(unittest.TestCase):
     def test_hkcu_entry_uses_a_quoted_pythonw_command_and_is_reversible(self) -> None:
-        with patch("alphapulse.startup.Path.is_file", return_value=True):
-            root = Path(Path.cwd().anchor) / "Alpha Pulse"
+        with TemporaryDirectory(prefix="Alpha Pulse ", dir=Path(__file__).resolve().parents[1]) as directory:
+            root = Path(directory)
             pythonw, runner, _ = background_args(root)
+            Path(pythonw).parent.mkdir(parents=True)
+            Path(pythonw).touch()
+            Path(runner).touch()
             registry = MagicMock(HKEY_CURRENT_USER=100, KEY_QUERY_VALUE=1, KEY_SET_VALUE=2, REG_SZ=3)
             entry = {}
             registry.QueryValueEx.side_effect = lambda _key, name: (entry[name], 3) if name in entry else self.no_entry()

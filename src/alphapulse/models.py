@@ -22,11 +22,13 @@ class EvidenceItem:
     symbol: str
     captured_at_utc: str
     source: str
-    category: str  # price_volume | news | sec_filing | macro | sentiment
+    category: str  # price_volume | news | sec_filing | scheduled_earnings | macro | sentiment
     headline: str
     sentiment_hint: float  # [-1.0, 1.0]
     url: str = ""
     published_at_utc: str = ""
+    form_type: str = ""
+    published_precision: str = "second"
 
 
 @dataclass(frozen=True, slots=True)

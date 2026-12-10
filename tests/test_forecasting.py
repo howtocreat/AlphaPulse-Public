@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import json
 from math import prod
 import os
@@ -14,6 +14,7 @@ from unittest.mock import Mock, call, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from alphapulse.engine import fit_temperature, inverse_rps_weights, scale_temperature, synthesize_consensus
+from alphapulse.events import parse_sec_filings, scheduled_earnings
 from alphapulse.forecasting import CloudModel, DebateReply, RuleModel, configured_models, forecast_now, offline_models, rule_debate
 from alphapulse.market_time import NEW_YORK, UTC, MarketCalendar, utc_text
 from alphapulse.models import AgentOpinion, EvidenceItem, ForecastDetails, HourlyForecast, MarketBar, WatchlistItem
@@ -175,7 +176,11 @@ class ForecastingTests(unittest.TestCase):
             self.assertIn("next_five_days → 2026-12-04T16:00:00-05:00", instructions)
             self.assertIn("1h ±0.35%, 1d ±0.8%, 5d ±1.8%", instructions)
             self.assertIn("sigma_1h=0.6%, sigma_1d=1.4%, sigma_5d=3.2%", instructions)
-            self.assertIn("Upcoming events: none", instructions)
+            self.assertIn("Recent SEC filings and scheduled earnings: none", instructions)
+            self.assertIn("0.25 × z × horizon_sigma", instructions)
+            self.assertNotIn("low_pct/high_pct", instructions)
+            self.assertNotIn("confidence in [0,1]", instructions)
+            self.assertEqual(json.loads(payload)["event_context"], [])
 
     def test_stubbed_cloud_forecasts_share_cutoff_and_base_rates_with_climatology(self) -> None:
         self.store.save_news([
@@ -184,6 +189,16 @@ class ForecastingTests(unittest.TestCase):
             EvidenceItem("ABC", utc_text(self.now + timedelta(seconds=1)), "RSS", "news", "Late headline", 0,
                          "https://example.test/late", utc_text(self.now - timedelta(minutes=1))),
         ])
+        same_day = self.now.date().isoformat()
+        filings = {"form": ["8-K", "NT 10-Q"], "accessionNumber": ["1234567890-26-000001", "1234567890-26-000002"],
+                   "filingDate": [same_day, same_day], "acceptanceDateTime": [
+                       utc_text(self.now - timedelta(minutes=10)), utc_text(self.now + timedelta(seconds=1))],
+                   "items": ["2.02", ""]}
+        official = parse_sec_filings("ABC", 1234, filings, self.now + timedelta(minutes=1))
+        upcoming, revised = date(2026, 12, 3), date(2026, 12, 9)
+        self.store.save_events([replace(official[0], captured_at_utc=utc_text(self.now)), official[1],
+                                scheduled_earnings("ABC", upcoming, upcoming, self.now),
+                                scheduled_earnings("ABC", revised, revised, self.now + timedelta(seconds=1))])
         generate = Mock(return_value=rule_debate("bull_researcher", {}, [], {}))
         cloud = CloudModel("test:cloud", generate)
         with patch.object(self.store, "settled_outcomes", side_effect=[["UP"] * 30, ["DOWN"] * 29, ["FLAT"] * 30]) as history:
@@ -198,6 +213,14 @@ class ForecastingTests(unittest.TestCase):
         self.assertEqual(generate.call_count, 3)
         for role, provider_call in zip(ROLE_MANDATES, generate.call_args_list, strict=True):
             instructions, payload = provider_call.args[0].split("\nEVIDENCE BUNDLE (JSON)\n", 1)
+            bundle = json.loads(payload)
+            sec, earnings = bundle["event_context"]
+            self.assertEqual((sec["kind"], sec["form"]), ("official_sec", "8-K"))
+            self.assertEqual(earnings["scheduled_et_dates"], ["2026-12-03", "2026-12-03"])
+            self.assertEqual(bundle["evidence"][sec["id"]]["category"], "sec_filing")
+            self.assertIn("SEC filings and scheduled earnings: see event evidence IDs", instructions)
+            self.assertNotIn("NT 10-Q", payload)
+            self.assertNotIn("2026-12-09", payload)
             self.assertIn(f"You are {role}", instructions)
             self.assertIn("up=1, flat=0, down=0", instructions)
             bundle = json.loads(payload)

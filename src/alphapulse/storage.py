@@ -1,17 +1,41 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import asdict, astuple
+from datetime import datetime, timedelta
 import json
 import sqlite3
 from pathlib import Path
 
+from .events import EVENT_COLUMNS, EVENT_FIELDS, CorporateEvent
+from .market_time import NEW_YORK, utc_text
 from .models import AgentOpinion, EvidenceItem, ForecastDetails, HourlyForecast, MarketBar, OutcomeBucket, ProbabilityVector
 from .portfolio import REFERENCE_MODELS, PaperAccount, PaperEpoch, PaperFill, PaperSignal
+from .stage5 import BriefEvidence, EventBrief, freeze_evidence
 
 
-SCHEMA_SQL = """
+@contextmanager
+def read_only_snapshot(path: Path):
+    path = path.resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"SQLite database file does not exist: {path}")
+    # SQLite may create WAL sidecars even when the main file was opened read-only.
+    with path.open("rb") as source:
+        header = source.read(20)
+    if header.startswith(b"SQLite format 3\0") and 2 in header[18:20]:
+        if not all(path.with_name(path.name + suffix).is_file() for suffix in ("-wal", "-shm")):
+            raise sqlite3.OperationalError(
+                "WAL-mode database is missing its -wal or -shm file. Use a consistent SQLite backup in rollback-journal mode."
+            )
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=15)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only = ON")
+        conn.execute("BEGIN")
+        yield conn
+
+
+SCHEMA_SQL = f"""
 CREATE TABLE IF NOT EXISTS forecasts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     symbol TEXT NOT NULL,
@@ -57,6 +81,20 @@ CREATE TABLE IF NOT EXISTS news (
 );
 CREATE INDEX IF NOT EXISTS idx_news_symbol_published ON news(symbol, published_at_utc DESC);
 
+CREATE TABLE IF NOT EXISTS corporate_events (
+    {EVENT_COLUMNS},
+    PRIMARY KEY(symbol, event_key, captured_at_utc),
+    CHECK(published_at_utc <= captured_at_utc)
+);
+CREATE INDEX IF NOT EXISTS idx_corporate_events_time ON corporate_events(symbol, event_kind, published_at_utc DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_corporate_events_filing ON corporate_events(symbol, event_key)
+    WHERE event_kind = 'official_sec';
+CREATE VIEW IF NOT EXISTS corporate_event_timeline AS
+    SELECT {", ".join(EVENT_FIELDS)} FROM corporate_events
+    UNION ALL
+    SELECT symbol, url, 'media_news', '', headline, headline, source, url,
+           published_at_utc, published_at_utc, captured_at_utc, 'reported', '{{"published_precision":"second"}}' FROM news;
+
 CREATE TABLE IF NOT EXISTS forecast_details (
     forecast_id INTEGER PRIMARY KEY REFERENCES forecasts(id),
     symbol TEXT NOT NULL, model TEXT NOT NULL, horizon TEXT NOT NULL,
@@ -73,6 +111,12 @@ CREATE TABLE IF NOT EXISTS forecast_details (
 CREATE INDEX IF NOT EXISTS idx_forecast_details_due ON forecast_details(due_at_utc);
 CREATE INDEX IF NOT EXISTS idx_forecast_details_model_horizon ON forecast_details(model, horizon);
 CREATE TABLE IF NOT EXISTS dataset (mode TEXT PRIMARY KEY CHECK(mode IN ('live', 'sample')));
+
+CREATE TABLE IF NOT EXISTS event_briefs (
+    id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, cutoff_at_utc TEXT NOT NULL, generated_at_utc TEXT NOT NULL,
+    brief_json TEXT NOT NULL, evidence_json TEXT NOT NULL, CHECK(cutoff_at_utc <= generated_at_utc)
+);
+CREATE INDEX IF NOT EXISTS idx_event_briefs_latest ON event_briefs(symbol, cutoff_at_utc DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS paper_epochs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -127,6 +171,8 @@ class ForecastStore:
 
     def _init_db(self) -> None:
         with closing(self._connect()) as conn, conn:
+            if conn.execute("PRAGMA application_id").fetchone()[0] != 0:
+                raise ValueError("The forecast ledger requires its own SQLite file.")
             conn.executescript(SCHEMA_SQL)
             conn.execute("BEGIN IMMEDIATE")
             for table, column, kind in (
@@ -150,7 +196,7 @@ class ForecastStore:
                 raise ValueError("Sample and live data require separate SQLite files")
             if existing is None:
                 if sample and any(conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
-                                  for table in ("forecasts", "market_bars", "news")):
+                                  for table in ("forecasts", "market_bars", "news", "corporate_events")):
                     raise ValueError("Sample mode requires an empty or an existing sample database")
                 conn.execute("INSERT INTO dataset(mode) VALUES (?)", (mode,))
 
@@ -201,11 +247,19 @@ class ForecastStore:
                                 (symbol, as_of, as_of, limit)).fetchall()
         return [MarketBar(**dict(row)) for row in reversed(rows)]
 
+    def bars_between(self, symbol: str, since: str, as_of: str) -> list[MarketBar]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute("""SELECT * FROM market_bars WHERE symbol = ? AND closed_at_utc BETWEEN ? AND ?
+                                   AND captured_at_utc <= ? ORDER BY closed_at_utc""", (symbol, since, as_of, as_of))
+            return [MarketBar(**row) for row in rows]
+
     def save_news(self, articles: list[EvidenceItem]) -> int:
         with closing(self._connect()) as conn, conn:
             insert = conn.executemany("""INSERT INTO news VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                                         ON CONFLICT DO NOTHING""",
-                                      ((*astuple(item), " ".join(item.headline.casefold().split())) for item in articles))
+                                      ((item.symbol, item.captured_at_utc, item.source, item.category, item.headline,
+                                        item.sentiment_hint, item.url, item.published_at_utc,
+                                        " ".join(item.headline.casefold().split())) for item in articles))
             return insert.rowcount
 
     def news(self, symbol: str, as_of: str, since: str, limit: int = 20) -> list[EvidenceItem]:
@@ -215,6 +269,66 @@ class ForecastStore:
                                    AND published_at_utc BETWEEN ? AND ? ORDER BY published_at_utc DESC, url LIMIT ?""",
                                 (symbol, as_of, since, as_of, limit)).fetchall()
         return [EvidenceItem(**dict(row)) for row in rows]
+
+    def save_events(self, events: list[CorporateEvent]) -> int:
+        with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            added = 0
+            for event in sorted(events, key=lambda item: item.captured_at_utc):
+                if event.event_kind == "scheduled_earnings":
+                    latest = conn.execute("""SELECT event_key FROM corporate_events WHERE symbol = ?
+                        AND event_kind = 'scheduled_earnings' AND captured_at_utc <= ?
+                        ORDER BY captured_at_utc DESC LIMIT 1""", (event.symbol, event.captured_at_utc)).fetchone()
+                    if latest is not None and latest["event_key"] == event.event_key:
+                        continue
+                added += conn.execute(
+                    f"INSERT INTO corporate_events VALUES ({','.join('?' for _ in EVENT_FIELDS)}) ON CONFLICT DO NOTHING",
+                    astuple(event)).rowcount
+            return added
+
+    def official_events(self, symbol: str, since: str, as_of: str, *, limit: int = -1) -> list[CorporateEvent]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute("""SELECT * FROM corporate_events WHERE symbol = ? AND event_kind = 'official_sec'
+                AND published_at_utc BETWEEN ? AND ? AND captured_at_utc <= ?
+                ORDER BY published_at_utc DESC, event_key LIMIT ?""", (symbol, since, as_of, as_of, limit)).fetchall()
+        return [CorporateEvent(**row) for row in rows]
+
+    def upcoming_earnings(self, symbol: str, as_of: str, *, days: int = 30) -> CorporateEvent | None:
+        with closing(self._connect()) as conn:
+            row = conn.execute("""SELECT * FROM corporate_events WHERE symbol = ? AND event_kind = 'scheduled_earnings'
+                AND published_at_utc <= ? AND captured_at_utc <= ? ORDER BY captured_at_utc DESC LIMIT 1""",
+                               (symbol, as_of, as_of)).fetchone()
+        if row is None:
+            return None
+        event = CorporateEvent(**row)
+        today = datetime.fromisoformat(as_of).astimezone(NEW_YORK).date()
+        first = datetime.fromisoformat(event.occurred_at_utc).astimezone(NEW_YORK).date()
+        last = datetime.fromisoformat(event.metadata["last_et_date"]).date()
+        return event if last >= today and first <= today + timedelta(days=days) else None
+
+    def save_event_brief(self, symbol: str, cutoff: str, generated: str, brief: EventBrief,
+                         evidence: tuple[BriefEvidence, ...]) -> None:
+        frozen = freeze_evidence(evidence, cutoff)
+        brief.check_evidence(frozen)
+        with closing(self._connect()) as conn, conn:
+            conn.execute("""INSERT INTO event_briefs
+                            (symbol, cutoff_at_utc, generated_at_utc, brief_json, evidence_json)
+                            VALUES (?, ?, ?, ?, ?)""",
+                         (symbol, cutoff, generated, brief.model_dump_json(),
+                          json.dumps([asdict(item) for item in frozen])))
+
+    def latest_event_brief(self, symbol: str, as_of: str) -> dict | None:
+        with closing(self._connect()) as conn:
+            row = conn.execute("""SELECT cutoff_at_utc, generated_at_utc, brief_json, evidence_json
+                                  FROM event_briefs WHERE symbol = ? AND cutoff_at_utc <= ? AND generated_at_utc <= ?
+                                  ORDER BY cutoff_at_utc DESC, generated_at_utc DESC, id DESC LIMIT 1""",
+                               (symbol, as_of, as_of)).fetchone()
+        if row is None:
+            return None
+        brief = EventBrief.model_validate_json(row["brief_json"])
+        cited = {item["evidence_id"]: item for item in json.loads(row["evidence_json"])}
+        return {**brief.model_dump(), "cutoff_at_utc": row["cutoff_at_utc"], "generated_at_utc": row["generated_at_utc"],
+                "citations": [cited[evidence_id] for evidence_id in brief.cited_ids]}
 
     def save_forecast(self, forecast: HourlyForecast) -> int:
         with closing(self._connect()) as conn, conn:

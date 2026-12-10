@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+import json
 from math import cos, sin
 
 from .engine import decide_paper_action
+from .events import CorporateEvent, scheduled_earnings
 from .forecasting import forecast_now, offline_models
-from .market_time import MarketCalendar, utc_text
+from .market_time import NEW_YORK, UTC, MarketCalendar, utc_text
 from .models import EvidenceItem, MarketBar, PaperAction, WatchlistItem
 from .reporting import grade_due
+from .stage5 import record_event_briefs
 from .storage import ForecastStore
 from .volatility import DEFAULT_INTRADAY_MULTIPLIERS
 
@@ -22,8 +25,22 @@ def _sample_allocation(up: float, down: float) -> tuple[PaperAction, float]:
 
 def seed_sample(store: ForecastStore, watchlist: list[WatchlistItem], benchmark: str, band_mode: str = "adaptive",
                 intraday_multipliers: tuple[float, float] = DEFAULT_INTRADAY_MULTIPLIERS, *,
-                temperature_scaling: bool = False) -> int:
+                temperature_scaling: bool = False, event_now: datetime | None = None) -> int:
     calendar = MarketCalendar()
+    now = event_now or datetime.now(UTC)
+    _, ended = next((opened, closed) for opened, closed in reversed(calendar.sessions_between(
+        now - timedelta(days=10), now)) if closed + timedelta(minutes=5) <= now)
+    published = utc_text(ended - timedelta(minutes=15))
+    received = utc_text(ended + timedelta(minutes=1))
+    upcoming, _ = calendar.next_session_bounds(now + timedelta(days=3))
+    date = upcoming.astimezone(NEW_YORK).date()
+    store.save_events([event for item in watchlist for event in (
+        CorporateEvent(item.symbol, f"sample-filing:{published}", "official_sec", "8-K",
+                       "Synthetic 8-K earnings release", "Offline chart example.", "Offline Sample", "",
+                       published, published, received, "reported",
+                       json.dumps({"published_precision": "second", "items": ["2.02"]})),
+        scheduled_earnings(item.symbol, date, date, now, source="Offline Sample", url=""),
+    )])
     sessions = calendar.exchange.sessions_in_range("2026-11-16", "2026-11-27")
     symbols = list(dict.fromkeys([*(item.symbol for item in watchlist), benchmark]))
     models = offline_models()
@@ -56,8 +73,9 @@ def seed_sample(store: ForecastStore, watchlist: list[WatchlistItem], benchmark:
             if sequence % 2 == 0:
                 headline = sample_headlines[(sequence // 2) % len(sample_headlines)]
                 store.save_news([EvidenceItem(
-                    item.symbol, receipt, "Offline Sample", "news", f"{headline} ({sequence})", 0, f"sample:news/{sequence}",
-                    utc_text(ended - timedelta(minutes=10)),
+                    item.symbol, utc_text(ended - timedelta(minutes=4)), "Offline Sample", "news",
+                    f"{headline} ({sequence})", 0, f"sample:news/{sequence}",
+                    utc_text(ended - timedelta(minutes=15)),
                 ) for item in watchlist])
                 forecasts, _ = forecast_now(store, watchlist, calendar, models, lambda: issue,
                                              source="Offline Sample", benchmark=benchmark, band_mode=band_mode,
@@ -66,4 +84,5 @@ def seed_sample(store: ForecastStore, watchlist: list[WatchlistItem], benchmark:
                 total += len(forecasts)
             opened = ended
             sequence += 1
+    record_event_briefs(store, (item.symbol for item in watchlist), now, clock=lambda: now)
     return total

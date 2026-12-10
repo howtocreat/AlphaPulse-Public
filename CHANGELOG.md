@@ -2,6 +2,13 @@
 
 Notable changes and verification results are recorded here.
 
+## [1.9.1] - 2026-12-10
+
+- Add a personal paper trading desk, candlestick charts, and order previews.
+- Add point-in-time historical replay, risk cards, company filings, Event Watch, Event Briefs, and startup diagnostics.
+- Keep the newest eligible intraday quote during transient Yahoo failures and clarify disabled order buttons.
+- Refresh the offline Windows demo with synthetic prices and a temporary session ledger.
+
 ## [1.4.1] - 2026-12-03
 
 - Prepared the public source with an example watchlist and credential placeholders.

@@ -222,7 +222,6 @@ def forecast_now(store: ForecastStore, watchlist: Sequence[WatchlistItem], calen
         needs_rates = any(isinstance(model, CloudModel) or model.name == "climatology" for model in pending)
         outcomes = {horizon: store.settled_outcomes(item.symbol, horizon, evidence_at) for horizon in HORIZONS} if needs_rates else {}
         base_rates = {horizon: climatology_probabilities(history) for horizon, history in outcomes.items()}
-        context = PromptContext(item.symbol, reference, cutoff, maturities, bands, sigmas, base_rates)
         for horizon in HORIZONS:
             metrics[f"{horizon}_sigma_pct"] = sigmas[horizon]
             metrics[f"{horizon}_flat_band_pct"] = bands[horizon]
@@ -241,6 +240,12 @@ def forecast_now(store: ForecastStore, watchlist: Sequence[WatchlistItem], calen
                 0, f"https://finance.yahoo.com/quote/{quote(benchmark, safe='')}/" if source == "Yahoo Finance" else "",
                 last.closed_at_utc,
             ))
+        sec = store.official_events(item.symbol, utc_text(cutoff - timedelta(days=7)), evidence_at, limit=6)
+        earnings = store.upcoming_earnings(item.symbol, evidence_at)
+        events = [*sec, *([earnings] if earnings else [])]
+        context = PromptContext(item.symbol, reference, cutoff, maturities, bands, sigmas, base_rates,
+                                tuple(enumerate(events, start=len(evidence))))
+        evidence.extend(event.evidence() for event in events)
         prior = bars[-2] if len(bars) > 1 else None
         last_reference = prior.close if metrics["gap_pct"] is not None else intraday_reference(bars[-1], prior)
         last_bar_return = (bars[-1].close / last_reference - 1) * 100

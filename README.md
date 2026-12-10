@@ -1,14 +1,14 @@
 # AlphaPulse Market Observatory
 
-**Version 1.4.1** · **Python 3.13** · **Paper trading only**
+**Version 1.9.1** · **Python 3.13** · **Paper trading only**
 
 AlphaPulse tracks hourly U.S. stock prices, volume, and news for a watchlist and benchmark. Its volatility model converts bull, bear, and quant drift signals into per-role Up / Flat / Down probabilities and combines them in a log-linear pool. The dashboard grades the pooled forecasts at the next regular-session bar close, next trading-day close, and fifth trading-day close. The Paper Trading Desk keeps separate simulated accounts for rules and each recorded forecast provider, with returns alongside an equal-weight basket and SPY.
 
 ## Try the offline demo on Windows
 
-1. Download the Windows x64 demo ZIP from [Releases](https://github.com/howtocreat/AlphaPulse-Public/releases).
+1. Download the [v1.9.1 Windows x64 demo ZIP](https://github.com/howtocreat/AlphaPulse-Public/releases/download/v1.9.1/AlphaPulse-1.9.1-Windows-x64-Demo.zip).
 2. Extract the entire ZIP and double-click `AlphaPulse-Demo.exe`.
-3. In the browser, explore forecasts, calibration, and the Paper Trading Desk. Close the demo console when you finish.
+3. In the browser, explore **My Trading Desk**, try a simulated order, or inspect forecasts and calibration. Close the demo console when you finish.
 
 The demo includes the Python runtime and uses synthetic prices, headlines, and paper trades. It works offline without accounts or API keys. Each launch starts a fresh session.
 
@@ -23,14 +23,17 @@ python -m venv .venv
 ```
 
 - **Market clock** shows the U.S. market phase, the countdown to the next phase, Eastern Time, and your browser's local time. Dates and times use US English formatting. Dashboard timestamps show Eastern Time first and offer local-time tooltips. The Trading Hours panel lists today's bars, the next three calendar exceptions, and the scheduler's Next run in Eastern Time.
-- **Refresh Now** collects prices and news, grades matured forecasts, and publishes eligible forecasts. **Cached Only** uses collected data to run the built-in rules and both baselines offline. Available results are retained during partial outages.
+- **Refresh Now** collects prices, news, SEC filings and earnings schedules, grades matured forecasts, and publishes eligible forecasts. **Cached Only** uses collected data to run the built-in rules and both baselines offline. Available results are retained during partial outages.
 - **Run at Windows Startup (Background)** in the default live dashboard registers AlphaPulse for the current Windows user's sign-in. The setting uses the project's `.venv\Scripts\pythonw.exe`, opens no console or browser at sign-in, and needs no administrator access. The service indicator shows whether the current instance runs in the background and whether the scheduler is active. Double-click the regular launcher to open a matching running instance. Turning the switch off removes the sign-in entry. Sample mode disables the switch.
+- **My Trading Desk** combines a candlestick chart, a personal paper account, and a Next-Day Risk Card. Choose a stock and enter shares or a dollar amount to see an order preview. The live source build requires a recent regular-session quote for Market orders.
 - **Paper Trading Desk** shows account equity, cash, market value, P&L, alpha, Sharpe, drawdown, and win rate. Select a model in **Model Arena** or the main model menu. Open a blotter row's **View Forecast** button for the original role theses and source citations.
 - **Watchlist** accepts U.S. stock symbols and saves edits to `data/alphapulse.watchlist.json`. The defaults come from `config/watchlist.json`. With `--config PATH`, edits are saved to that file.
 - **Forecast Trace** shows class probabilities, role weights, any fitted temperature, the forecast-time flat band, the central 80% return interval, evidence citations, and maturity timestamps. Baselines show the neutral 80% volatility reference interval.
 - **Returns & Calibration** shows Brier, RPS, climatology-relative Brier skill and interval coverage for the selected model and horizon. Hover over a reliability dot or use the arrow keys to read its sample count. **Model Comparison** shows the baselines and each recorded cloud model with matched sample counts. Expand the breakdowns for symbol and time of day.
 
 For an offline example alongside the live dashboard, run `.\Launch-AlphaPulse.cmd --sample --port 18765 --open-browser`. Sample prices, news, forecasts, and demonstration paper targets are synthetic and use `data/alphapulse.sample.db` by default. Supply `--db PATH` with an unused path to generate the full demo, including its trade history. Set the port with `--port` or `ALPHAPULSE_PORT`. Loopback endpoints include `GET /health`, `GET /api/market-clock`, `GET /api/scoreboard?model=rules&horizon=1h`, and `GET /api/portfolio?model=rules`.
+
+The source build also includes local diagnostics (`python run.py --doctor`) and an independent point-in-time replay ledger. Create your own replay data before running experiments. The download includes no observed market ledger or fitted results.
 
 ## Market hours and scheduling
 

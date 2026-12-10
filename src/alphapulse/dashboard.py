@@ -4,10 +4,11 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from hashlib import sha256
 import json
 import logging
+from math import isfinite
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -21,14 +22,17 @@ from pydantic import BaseModel, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import PAPER_TRADING_ONLY, __version__
+from .broker_routes import BrokerDashboard
 from .collectors import market_metrics
 from .engine import assert_paper_only
+from .events import price_move_since_publish
 from .forecasting import BASELINE_NAMES
 from .market_time import UTC, MarketCalendar, utc_text
 from .observation import CycleResult, catch_up_needed, run_cycle
 from .paper_ledger import PaperDesk
 from .pipeline import SYMBOL_PATTERN, ConfigError, load_watchlist
 from .reporting import forecast_evaluation
+from .risk_card import REPLAY_PATH, risk_card
 from .sample import seed_sample
 from .scheduler import hourly_scheduler
 from .startup import StartupConflict, WindowsStartup
@@ -59,6 +63,48 @@ def normalized_symbol(value: str) -> str:
     if SYMBOL_PATTERN.fullmatch(symbol) is None:
         raise HTTPException(422, "Enter a valid U.S. stock symbol, such as NVDA or BRK-B.")
     return symbol
+
+
+def forecast_traces(store, records):
+    traces = [asdict(row) for row in records]
+    for trace in traces:
+        detail = trace["details"]
+        reference, price = trace["reference_price"], trace["realized_price"]
+        trace["settled_return_pct"] = None
+        trace["inside_range_80"] = None
+        if trace["realized_outcome"] is None or price is None or not (isfinite(price) and isfinite(reference)
+                                                                    and price > 0 and reference > 0):
+            continue
+        observed = (price / reference - 1) * 100
+        trace["settled_return_pct"] = observed
+        if detail and detail["interval_coverage"] == 0.8:
+            trace["inside_range_80"] = detail["return_low_pct"] - 1e-10 <= observed <= detail["return_high_pct"] + 1e-10
+    evidence = [(trace, item) for trace in traces if trace["details"] for item in trace["details"]["evidence"]
+                if item["category"] in ("news", "sec_filing", "scheduled_earnings")]
+    if not evidence:
+        return traces
+    valid_times = []
+    for trace, _ in evidence:
+        try:
+            valid_times.append((utc_text(datetime.fromisoformat(trace["details"]["reference_at_utc"])),
+                                utc_text(datetime.fromisoformat(trace["details"]["evidence_at_utc"]))))
+        except (TypeError, ValueError):
+            continue
+    if not valid_times:
+        return traces
+    start = datetime.fromisoformat(min(pair[0] for pair in valid_times))
+    end = max(pair[1] for pair in valid_times)
+    # The collection gives forecasts a few minutes to receive the reference close.
+    # Releases and citations are still classified against the candle close itself.
+    bars = {symbol: store.bars_between(symbol, utc_text(start - timedelta(days=14)), end)
+            for symbol in {item["symbol"] for _, item in evidence}}
+    for trace, item in evidence:
+        details = trace["details"]
+        item.update(price_move_since_publish(item["published_at_utc"], item["captured_at_utc"],
+                                            details["reference_at_utc"], bars[item["symbol"]],
+                                            bars_visible_at_utc=details["evidence_at_utc"],
+                                            published_precision=item["published_precision"]))
+    return traces
 
 
 class WatchlistConfig:
@@ -146,10 +192,13 @@ def local_write(request: Request) -> None:
 
 def create_app(store: ForecastStore, settings: WatchlistConfig, *, sample: bool = False,
                schedule: bool = True, background: bool = False, startup: WindowsStartup | None = None,
-               run_refresh: Callable[[], CycleResult] | None = None) -> FastAPI:
+               run_refresh: Callable[[], CycleResult] | None = None,
+               broker_clock: Callable[[], datetime] = lambda: datetime.now(UTC), broker_poll: bool = True,
+               replay_path: Path = REPLAY_PATH) -> FastAPI:
     assert_paper_only()
     calendar = MarketCalendar()
     desk = PaperDesk(store, calendar, sample=sample)
+    broker = BrokerDashboard(store, calendar, broker_clock, sample)
     if sample:
         startup = None
 
@@ -158,7 +207,7 @@ def create_app(store: ForecastStore, settings: WatchlistConfig, *, sample: bool 
             items, meta = load_watchlist(settings.path)
             total = seed_sample(store, items, meta["benchmark_symbol"], meta["band_mode"],
                                 tuple(meta["intraday_variance_multipliers"]),
-                                temperature_scaling=meta["temperature_scaling"])
+                                temperature_scaling=meta["temperature_scaling"], event_now=broker_clock())
             now = utc_text(datetime.now(UTC))
             desk.sync(desk.open(now, items, meta), now)
             return CycleResult(forecasts=total, models=["rules", *BASELINE_NAMES])
@@ -187,7 +236,8 @@ def create_app(store: ForecastStore, settings: WatchlistConfig, *, sample: bool 
         if scheduler is not None:
             scheduler.start()
         try:
-            yield
+            async with broker.monitor(broker_poll):
+                yield
         finally:
             if scheduler is not None:
                 scheduler.shutdown()
@@ -199,6 +249,7 @@ def create_app(store: ForecastStore, settings: WatchlistConfig, *, sample: bool 
     app.state.instance_id = sha256("\0".join(os.path.normcase(str(path.resolve())) for path in paths).encode()).hexdigest()
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     app.mount("/assets", StaticFiles(directory=STATIC), name="assets")
+    broker.bind(app, store, normalized_symbol, local_write)
 
     @app.exception_handler(ConfigError)
     async def configuration_unavailable(_request: Request, error: ConfigError):
@@ -257,7 +308,12 @@ def create_app(store: ForecastStore, settings: WatchlistConfig, *, sample: bool 
     @app.get("/api/timeline/{symbol}")
     def timeline(symbol: str, model: str = "rules", horizon: Horizon = "1h"):
         records = store.timeline(normalized_symbol(symbol), model, horizon, 48)
-        return [asdict(row) for row in records]
+        return forecast_traces(store, records)
+
+    @app.get("/api/risk-card/{symbol}")
+    def next_day_risk(symbol: str, model: str = "rules", horizon: Literal["1d"] = "1d"):
+        return risk_card(store, replay_path, normalized_symbol(symbol), model, broker_clock(), calendar,
+                         sample=sample)
 
     @app.get("/api/scoreboard")
     def scoreboard(model: str = "rules", horizon: Horizon | None = None):
@@ -287,7 +343,7 @@ def create_app(store: ForecastStore, settings: WatchlistConfig, *, sample: bool 
         forecast = store.paper_fill_forecast(forecast_id)
         if forecast is None:
             raise HTTPException(404, "No paper fill is linked to this forecast.")
-        return asdict(forecast)
+        return forecast_traces(store, [forecast])[0]
 
     @app.get("/api/startup", dependencies=[Depends(local_write)])
     def startup_status():
